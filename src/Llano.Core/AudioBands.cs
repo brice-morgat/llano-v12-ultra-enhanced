@@ -11,10 +11,18 @@ public sealed class AudioBands
         ArgumentOutOfRangeException.ThrowIfLessThan(sampleRate, 8000);
         ArgumentOutOfRangeException.ThrowIfLessThan(channelCount, 1);
         channels = Enumerable.Range(0, channelCount).Select(_ => new Channel(sampleRate)).ToArray();
-        windowFrames = sampleRate / 20;
+        windowFrames = sampleRate / 50;
     }
 
     public AudioLevels Levels { get; private set; }
+    private AudioLevels peaks;
+
+    public AudioLevels TakePeaks()
+    {
+        var result = peaks;
+        peaks = default;
+        return result;
+    }
 
     public void AddFrame(ReadOnlySpan<float> samples)
     {
@@ -23,14 +31,17 @@ public sealed class AudioBands
             channels[i].Add(float.IsFinite(samples[i]) ? Math.Clamp(samples[i], -1, 1) : 0);
 
         if (++frames != windowFrames) return;
-        double bass = 0, vocal = 0;
+        double bass = 0, vocal = 0, treble = 0;
         foreach (var channel in channels)
         {
             bass = Math.Max(bass, Math.Sqrt(channel.BassEnergy / frames));
             vocal = Math.Max(vocal, Math.Sqrt(channel.VocalEnergy / frames));
+            treble = Math.Max(treble, Math.Sqrt(channel.TrebleEnergy / frames));
             channel.Clear();
         }
-        Levels = new(Math.Max(bass, Levels.Bass * 0.78), Math.Max(vocal, Levels.Vocal * 0.78));
+        Levels = new(Math.Max(bass, Levels.Bass * 0.78), Math.Max(vocal, Levels.Vocal * 0.78),
+            Math.Max(treble, Levels.Treble * 0.78));
+        peaks = new(Math.Max(bass, peaks.Bass), Math.Max(vocal, peaks.Vocal), Math.Max(treble, peaks.Treble));
         frames = 0;
     }
 
@@ -40,19 +51,23 @@ public sealed class AudioBands
         private readonly Filter bassLow = new(160, sampleRate, highPass: false);
         private readonly Filter vocalHigh = new(300, sampleRate, highPass: true);
         private readonly Filter vocalLow = new(3200, sampleRate, highPass: false);
+        private readonly Filter trebleHigh = new(3300, sampleRate, highPass: true);
 
         public double BassEnergy { get; private set; }
         public double VocalEnergy { get; private set; }
+        public double TrebleEnergy { get; private set; }
 
         public void Add(float sample)
         {
             double bass = bassLow.Process(bassHigh.Process(sample));
             double vocal = vocalLow.Process(vocalHigh.Process(sample));
+            double treble = trebleHigh.Process(sample);
             BassEnergy += bass * bass;
             VocalEnergy += vocal * vocal;
+            TrebleEnergy += treble * treble;
         }
 
-        public void Clear() => BassEnergy = VocalEnergy = 0;
+        public void Clear() => BassEnergy = VocalEnergy = TrebleEnergy = 0;
     }
 
     private sealed class Filter

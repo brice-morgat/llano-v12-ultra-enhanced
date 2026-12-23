@@ -69,12 +69,56 @@ Check(Effects.ScreenColor([new(120, 120, 120)], PaletteColor.Purple) == PaletteC
 var bass = Tone(75);
 var vocal = Tone(1000);
 Check(bass.Bass > bass.Vocal * 4 && vocal.Vocal > vocal.Bass * 4, "Séparation des bandes audio");
-Check(Effects.Brightness(Effect.Bass, bass, 120, 8) > Effects.Brightness(Effect.Bass, vocal, 120, 8),
+Check(new MusicLight().Update(Effect.Bass, bass, PaletteColor.Blue, 120, 5, 8, 3, 80, 0.25).Brightness >
+    new MusicLight().Update(Effect.Bass, vocal, PaletteColor.Blue, 120, 5, 8, 3, 80, 0.25).Brightness,
     "La luminosité suit la bande sélectionnée");
-Check(Effects.Brightness(Effect.Vocal, new(1, 1), 120, 24) == 120, "Plafond de luminosité");
-Check(Effects.Brightness(Effect.Hybrid, default, 120, 8) == 12, "Luminosité au repos");
-Check(Effects.Brightness(Effect.Ambient, default, 120, 8) == 120, "Luminosité fixe pour Ambient Light");
-Console.WriteLine("Vérifications réussies. Protocole, sécurité du ventilateur, palette et bandes audio.");
+var quiet = new MusicLight().Update(Effect.Bass, new(0.01, 0), PaletteColor.Blue, 120, 25, 8, 30, 80, 0.25);
+Check(quiet.Brightness == 30 && quiet.Color == PaletteColor.Blue, "Seuil et luminosité de repos personnalisés");
+foreach (Effect mode in new[] { Effect.Bass, Effect.Vocal })
+{
+    var reactive = new MusicLight();
+    var beat = mode == Effect.Bass ? new AudioLevels(0.018, 0) : new AudioLevels(0, 0.018);
+    var first = reactive.Update(mode, beat, PaletteColor.Blue, 220, 5, 8, 3, 80, 0.25);
+    Check(first.Brightness >= 190 && first.Color != PaletteColor.Blue, $"Contraste et changement de couleur · {mode}");
+    var resting = reactive.Update(mode, default, PaletteColor.Blue, 220, 5, 8, 3, 80, 0.5);
+    Check(resting.Brightness <= 30, $"Retour au repos · {mode}");
+    var second = reactive.Update(mode, beat, PaletteColor.Blue, 220, 5, 8, 3, 80, 0.25);
+    Check(second.Color != first.Color && second.Brightness >= 190, $"Deuxième accent visible · {mode}");
+}
+var audioWindow = new AudioBands(48000, 1);
+Span<float> frame = stackalloc float[1];
+for (int i = 0; i < 12000; i++)
+{
+    frame[0] = i < 2880 ? (float)(0.20 * Math.Sin(2 * Math.PI * 85 * i / 48000)) : 0;
+    audioWindow.AddFrame(frame);
+}
+Check(audioWindow.TakePeaks().Bass > 0.1 && audioWindow.TakePeaks() == default, "Un accent bref survit entre deux commandes");
+Check(Effects.SpectrumColor(Tone(6000), PaletteColor.Red) == PaletteColor.Blue, "Spectre aigu");
+Check(Effects.TemperatureColor(80) == PaletteColor.Red, "Couleur de température");
+
+var takeover = CoolerState.Parse(Convert.FromHexString("00880100000000FF77"));
+Check(takeover.EncodeFan(40, takeControl: true).SequenceEqual(Convert.FromHexString("00012800000000FFD7")),
+    "Prise en main explicite issue de la capture");
+Throws(() => takeover.EncodeFan(40, takeControl: false), "Aucune reprise automatique de la molette");
+Check(FanCurve.Target(5, null, 20, 85) == 20 && FanCurve.Target(96, null, 20, 85) == 85, "Courbe de charge bornée");
+Check(FanCurve.Target(10, 87, 20, 85) == 85, "Montée en ventilation déclenchée par la température");
+Check(FanCurve.Next(70, 30) == 65 && FanCurve.Next(30, 70) == 70, "Ralentissement progressif");
+
+var fanDevice = new FanCooler(takeover);
+var fan = new FanSession(fanDevice);
+Check(fan.Start(40) && fanDevice.State.FanSetting == 40, "Activation de la ventilation automatique");
+Check(fan.Update(55) && fanDevice.State.FanSetting == 55 && fanDevice.Commands.SequenceEqual(new byte[] { 1, 0 }),
+    "Mise à jour après une prise de contrôle unique");
+Check(fan.Restore() && fanDevice.State.FanSetting == takeover.FanSetting, "Restauration de la consigne");
+Check(fanDevice.State.Lighting == takeover.Lighting, "Préservation de l’éclairage pendant la ventilation automatique");
+
+fanDevice = new FanCooler(takeover);
+fan = new FanSession(fanDevice);
+Check(fan.Start(40), "Activation avant un tour de molette");
+fanDevice.State = fanDevice.State with { PhysicalControl = true, FanSetting = 25 };
+Check(!fan.Update(75) && !fan.Restore() && fanDevice.Commands.Count == 1 && fanDevice.State.FanSetting == 25,
+    "L’automatique cède au réglage physique");
+Console.WriteLine("Vérifications réussies. Protocole HID, restauration, molette, courbe de ventilation, palette et audio.");
 
 static AudioLevels Tone(int frequency)
 {
@@ -114,5 +158,21 @@ sealed class FakeCooler(CoolerState initial) : ICoolerTransport
         State = State with { Lighting = new(report[4], (PaletteColor)report[5], report[6], report[7]) };
         if (AfterWrite is { } change) State = change(State);
         Writes++;
+    }
+}
+
+sealed class FanCooler(CoolerState initial) : ICoolerTransport
+{
+    public CoolerState State { get; set; } = initial;
+    public List<byte> Commands { get; } = [];
+    public CoolerState Read() => State;
+    public void Write(byte[] report)
+    {
+        Commands.Add(report[1]);
+        var current = State;
+        if (report[3] != 0 || !report.AsSpan(4, 4)
+                .SequenceEqual(current.EncodeLighting(current.Lighting).AsSpan(4, 4)))
+            throw new InvalidOperationException("La ventilation a écrasé l’éclairage.");
+        State = current with { FanSetting = report[2], PhysicalControl = report[1] == 0 && current.PhysicalControl };
     }
 }

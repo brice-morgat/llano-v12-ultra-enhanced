@@ -1,9 +1,9 @@
 namespace Llano.Core;
 
 public enum PaletteColor : byte { Red, Blue, Green, Purple, Orange }
-public enum Effect { Ambient, Bass, Vocal, Hybrid }
+public enum Effect { Ambient, Bass, Vocal, Hybrid, Spectrum, Solid, Breathing, Gradient, Chase, Off, Temperature }
 public readonly record struct Rgb(byte R, byte G, byte B);
-public readonly record struct AudioLevels(double Bass, double Vocal);
+public readonly record struct AudioLevels(double Bass, double Vocal, double Treble = 0);
 
 public static class Effects
 {
@@ -51,16 +51,19 @@ public static class Effects
         return (PaletteColor)winner;
     }
 
-    public static byte Brightness(Effect effect, AudioLevels audio, int maximum, int sensitivity)
+    public static PaletteColor SpectrumColor(AudioLevels audio, PaletteColor previous)
     {
-        if (effect == Effect.Ambient) return (byte)maximum;
-        double level = effect switch
-        {
-            Effect.Bass => audio.Bass,
-            Effect.Vocal => audio.Vocal,
-            _ => Math.Max(audio.Bass, audio.Vocal),
-        };
-        double response = Math.Clamp((level - 0.008) * sensitivity, 0, 1);
-        return (byte)Math.Round(maximum * (0.10 + 0.90 * Math.Sqrt(response)));
+        if (Math.Max(audio.Bass, Math.Max(audio.Vocal, audio.Treble)) < 0.008) return previous;
+        if (audio.Bass >= audio.Vocal && audio.Bass >= audio.Treble) return PaletteColor.Orange;
+        return audio.Vocal >= audio.Treble ? PaletteColor.Purple : PaletteColor.Blue;
     }
+
+    public static PaletteColor TemperatureColor(double degrees) => degrees switch
+    {
+        < 45 => PaletteColor.Blue,
+        < 60 => PaletteColor.Green,
+        < 75 => PaletteColor.Orange,
+        _ => PaletteColor.Red,
+    };
+
 }

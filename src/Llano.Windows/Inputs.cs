@@ -1,25 +1,49 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 namespace LlanoEnhanced;
 
+internal sealed record AudioOutput(string Id, string Name)
+{
+    public override string ToString() => Name;
+
+    internal static IReadOnlyList<AudioOutput> Available()
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        var outputs = new List<AudioOutput> { new("", "Sortie Windows par défaut") };
+        foreach (var endpoint in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+        {
+            using (endpoint) outputs.Add(new(endpoint.ID, endpoint.FriendlyName));
+        }
+        return outputs;
+    }
+
+    internal static MMDevice Open(string id)
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        return id.Length == 0 ? enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia) : enumerator.GetDevice(id);
+    }
+}
+
 internal sealed class PlaybackAudio : IDisposable
 {
-    private readonly WasapiLoopbackCapture capture = new();
+    private readonly WasapiLoopbackCapture capture;
+    private readonly MMDevice endpoint;
     private readonly object gate = new();
     private readonly AudioBands bands;
     private readonly float[] frame;
     private readonly int bytesPerSample;
     private readonly int frameSize;
     private readonly bool floating;
-    private long lastPacket;
     private Exception? failure;
 
-    public PlaybackAudio()
+    public PlaybackAudio(string outputId)
     {
+        endpoint = AudioOutput.Open(outputId);
         try
         {
+            capture = new WasapiLoopbackCapture(endpoint);
             var format = capture.WaveFormat;
             var subtype = (format as WaveFormatExtensible)?.SubFormat;
             floating = format.Encoding == WaveFormatEncoding.IeeeFloat ||
@@ -42,7 +66,8 @@ internal sealed class PlaybackAudio : IDisposable
         }
         catch
         {
-            capture.Dispose();
+            capture?.Dispose();
+            endpoint.Dispose();
             throw;
         }
     }
@@ -52,7 +77,7 @@ internal sealed class PlaybackAudio : IDisposable
         lock (gate)
         {
             if (failure is not null) throw new IOException("La capture de la sortie audio est indisponible.", failure);
-            return lastPacket == 0 || Stopwatch.GetElapsedTime(lastPacket).TotalMilliseconds > 200 ? default : bands.Levels;
+            return bands.TakePeaks();
         }
     }
 
@@ -75,11 +100,14 @@ internal sealed class PlaybackAudio : IDisposable
                 }
                 bands.AddFrame(frame);
             }
-            if (!data.IsEmpty) lastPacket = Stopwatch.GetTimestamp();
         }
     }
 
-    public void Dispose() => capture.Dispose();
+    public void Dispose()
+    {
+        try { capture.Dispose(); }
+        finally { endpoint.Dispose(); }
+    }
 }
 
 internal sealed class ScreenSampler : IDisposable
@@ -87,7 +115,7 @@ internal sealed class ScreenSampler : IDisposable
     private readonly Bitmap thumbnail = new(48, 27);
     private Bitmap? desktop;
 
-    public PaletteColor Color(PaletteColor previous)
+    public (PaletteColor Color, bool Dark) Sample(PaletteColor previous)
     {
         var bounds = Screen.PrimaryScreen?.Bounds ?? throw new IOException("Écran principal indisponible.");
         if (desktop?.Size != bounds.Size)
@@ -104,13 +132,15 @@ internal sealed class ScreenSampler : IDisposable
             graphics.DrawImage(desktop, 0, 0, thumbnail.Width, thumbnail.Height);
         }
         Span<Rgb> pixels = stackalloc Rgb[48 * 27];
+        int dark = 0;
         for (int y = 0; y < thumbnail.Height; y++)
         for (int x = 0; x < thumbnail.Width; x++)
         {
             var pixel = thumbnail.GetPixel(x, y);
             pixels[y * thumbnail.Width + x] = new(pixel.R, pixel.G, pixel.B);
+            if (Math.Max(pixel.R, Math.Max(pixel.G, pixel.B)) < 24) dark++;
         }
-        return Effects.ScreenColor(pixels, previous);
+        return (Effects.ScreenColor(pixels, previous), dark >= pixels.Length * 0.94);
     }
 
     public void Dispose()

@@ -30,7 +30,21 @@ public readonly record struct CoolerState(bool PhysicalControl, byte FanSetting,
     {
         EnsurePowered();
         // Command 0x00 updates lighting in both control modes. Command 0x01 can take over the fan.
-        byte[] report = [0, 0, FanSetting, 0, lighting.Mode, (byte)lighting.Color,
+        return Encode(0, FanSetting, lighting);
+    }
+
+    public byte[] EncodeFan(byte target, bool takeControl)
+    {
+        EnsurePowered();
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(target, (byte)100);
+        if (PhysicalControl && !takeControl)
+            throw new IOException("La molette contrôle le ventilateur.");
+        return Encode(PhysicalControl ? (byte)1 : (byte)0, target, Lighting);
+    }
+
+    private static byte[] Encode(byte command, byte fan, Lighting lighting)
+    {
+        byte[] report = [0, command, fan, 0, lighting.Mode, (byte)lighting.Color,
             lighting.AnimationSpeed, lighting.Brightness, 0];
         report[8] = Checksum(report);
         return report;
@@ -65,9 +79,9 @@ public sealed class LightingSession(ICoolerTransport transport)
 
         original ??= current.Lighting;
         var target = select(current.Lighting);
+        confirmed ??= current.Lighting;
         if (current.Lighting == target) return;
 
-        confirmed ??= current.Lighting;
         attempted = target;
         SetAndVerify(current, target);
         confirmed = target;
