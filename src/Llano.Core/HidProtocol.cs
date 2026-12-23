@@ -7,6 +7,8 @@ public readonly record struct Lighting(byte Mode, PaletteColor Color, byte Anima
 
 public readonly record struct CoolerState(bool PhysicalControl, byte FanSetting, bool Powered, Lighting Lighting)
 {
+    public static byte[] StatusQuery() => [0, 0x80, 0, 0, 0, 0, 0, 0, 0x7f];
+
     public static CoolerState Parse(byte[] report)
     {
         if (report.Length != 9 || report[0] != 0 || report[1] is not (0x80 or 0x88) ||
@@ -18,15 +20,16 @@ public readonly record struct CoolerState(bool PhysicalControl, byte FanSetting,
             new(report[4], (PaletteColor)report[5], report[6], report[7]));
     }
 
-    public void EnsureWritable()
+    public void EnsurePowered()
     {
-        if (!Powered || PhysicalControl)
-            throw new IOException("Le Llano doit être allumé et en mode de contrôle PC.");
+        if (!Powered)
+            throw new IOException("Allume le refroidisseur, puis relance le test d’éclairage.");
     }
 
     public byte[] EncodeLighting(Lighting lighting)
     {
-        EnsureWritable();
+        EnsurePowered();
+        // Command 0x00 updates lighting in both control modes. Command 0x01 can take over the fan.
         byte[] report = [0, 0, FanSetting, 0, lighting.Mode, (byte)lighting.Color,
             lighting.AnimationSpeed, lighting.Brightness, 0];
         report[8] = Checksum(report);
@@ -56,7 +59,7 @@ public sealed class LightingSession(ICoolerTransport transport)
     public void Apply(Func<Lighting, Lighting> select)
     {
         var current = transport.Read();
-        current.EnsureWritable();
+        current.EnsurePowered();
         if (confirmed is { } previous && current.Lighting != previous)
             throw new IOException("L’éclairage a changé depuis la dernière commande. Effet arrêté.");
 
@@ -91,7 +94,8 @@ public sealed class LightingSession(ICoolerTransport transport)
         {
             Thread.Sleep(45);
             var result = transport.Read();
-            if (result.PhysicalControl || !result.Powered || result.FanSetting != observed.FanSetting)
+            if (result.PhysicalControl != observed.PhysicalControl || result.Powered != observed.Powered ||
+                result.FanSetting != observed.FanSetting)
                 throw new IOException("La consigne du ventilateur ou le mode de contrôle a changé pendant le test.");
             if (result.Lighting == target) return;
         }

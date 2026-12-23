@@ -5,8 +5,28 @@ Check(initial.FanSetting == 40 && initial.Lighting.Mode == 0x81, "Décodage de l
 Check(initial.EncodeLighting(new(0, PaletteColor.Blue, 2, 127))
     .SequenceEqual(new byte[] { 0, 0, 40, 0, 0, 1, 2, 127, 85 }), "Commande et somme de contrôle");
 Throws(() => CoolerState.Parse([0, 0x80, 40, 0, 0x81, 3, 2, 127, 0x53]), "Rapport corrompu");
-Throws(() => (initial with { PhysicalControl = true }).EncodeLighting(initial.Lighting), "Contrôle physique");
 Throws(() => (initial with { Powered = false }).EncodeLighting(initial.Lighting), "Appareil éteint");
+Check(CoolerState.StatusQuery().SequenceEqual(Convert.FromHexString("00800000000000007F")), "Demande d’état");
+
+// Reports before and after the brightness change in 20_brightness_255_to_127.
+var physical = CoolerState.Parse(Convert.FromHexString("00880100030400FF70"));
+var dimmed = CoolerState.Parse(Convert.FromHexString("008801000304007FF0"));
+Check(physical.EncodeLighting(dimmed.Lighting).SequenceEqual(Convert.FromHexString("000001000304007F78")),
+    "Commande d’éclairage en contrôle physique issue de la capture");
+var manual = new FakeCooler(physical);
+var manualSession = new LightingSession(manual);
+manualSession.Apply(_ => dimmed.Lighting);
+Check(manual.State == dimmed, "Luminosité confirmée en contrôle physique");
+manualSession.Restore();
+Check(manual.State == physical, "Restauration en contrôle physique");
+
+manual = new FakeCooler(physical);
+manualSession = new LightingSession(manual);
+manualSession.Apply(lighting => lighting.Solid(PaletteColor.Blue, 100));
+Check(manual.State.PhysicalControl && manual.State.FanSetting == physical.FanSetting &&
+    manual.State.Lighting == new Lighting(0, PaletteColor.Blue, 0, 100), "Couleur et ventilation avec la molette");
+manualSession.Restore();
+Check(manual.State == physical, "Restauration de l’animation et de la couleur initiales");
 
 var fake = new FakeCooler(initial);
 var session = new LightingSession(fake);
@@ -31,12 +51,16 @@ fake.State = fake.State with { Lighting = new(0, PaletteColor.Blue, 2, 70) };
 Throws(session.Restore, "Conflit avec un autre contrôleur");
 Check(fake.Writes == 1, "Pas de restauration après un changement externe");
 
-fake = new FakeCooler(initial);
+fake = new FakeCooler(initial) { AfterWrite = state => state with { PhysicalControl = true } };
 session = new LightingSession(fake);
-session.Apply(lighting => lighting.Solid(PaletteColor.Orange, 100));
-fake.State = fake.State with { PhysicalControl = true };
-Throws(session.Restore, "Pas de restauration en contrôle physique");
-Check(fake.Writes == 1, "Le contrôle physique ne provoque aucune écriture");
+Throws(() => session.Apply(lighting => lighting.Solid(PaletteColor.Orange, 100)), "Changement de mode détecté");
+session.Restore();
+Check(fake.State == initial with { PhysicalControl = true }, "Restauration sans reprendre la main sur la molette");
+
+fake = new FakeCooler(initial with { Powered = false });
+session = new LightingSession(fake);
+Throws(() => session.Apply(lighting => lighting.Solid(PaletteColor.Orange, 100)), "Appareil éteint lors de l’essai");
+Check(fake.Writes == 0, "Aucune commande de réglage vers un appareil éteint");
 
 foreach (PaletteColor color in Enum.GetValues<PaletteColor>())
     Check(Effects.ScreenColor([Effects.Swatch(color), Effects.Swatch(color), new(220, 220, 220)], PaletteColor.Blue) == color,

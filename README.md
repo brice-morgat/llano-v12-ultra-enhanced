@@ -14,11 +14,11 @@ L’aperçu fonctionne sans périphérique. Le son est capturé sur la sortie au
 ## Premier essai avec le Llano
 
 1. Lance `LlanoEnhanced.exe`, branche le Llano via un câble USB de données et ferme complètement Myth.Cool.
-2. Clique sur **Détecter le Llano**. Cette étape utilise uniquement un rapport HID en lecture. Note la vitesse indiquée sur l’afficheur du refroidisseur.
+2. Clique sur **Détecter le Llano**. L’application interroge le périphérique et affiche son état. Note la vitesse indiquée sur l’afficheur du refroidisseur.
 3. Clique sur **Tester l’éclairage**. Observe si la couleur change, si l’éclairage baisse puis revient à son état initial, et si la vitesse affichée reste stable. Les délais de confirmation USB et la consigne sont affichés dans l’application.
 4. Si l’essai réussit et que la ventilation est stable, démarre un aperçu et clique sur **Activer sur le Llano**. En arrêtant l’effet, l’application tente de restaurer les réglages d’origine si la dernière valeur correspond à celle qu’elle a envoyée.
 
-La première version identifie le périphérique `374A:B101` avec la révision `1601`, l’usage `FF00/0001` et les tailles de rapports attendues. Elle bloque les commandes quand le Llano signale le contrôle physique ou l’arrêt général. Elle vérifie la consigne après chaque réglage et limite la fréquence d’envoi à quatre mises à jour par seconde. La consigne en pourcentage vient du rapport HID. Les RPM se lisent sur l’afficheur du refroidisseur.
+L’application identifie le périphérique `374A:B101` avec la révision `1601`, l’usage `FF00/0001` et les tailles de rapports attendues. L’éclairage fonctionne en contrôle PC et en contrôle physique avec la molette. L’appareil doit être allumé. L’application vérifie la consigne et le mode de contrôle après chaque réglage et limite la fréquence d’envoi à quatre mises à jour par seconde. La consigne en pourcentage vient du rapport HID. Les RPM se lisent sur l’afficheur du refroidisseur.
 
 La validation physique est en attente. L’essai vérifie le retour à l’état initial dans la même session USB. Le comportement lors d’un redémarrage du refroidisseur et la fréquence de mise à jour utilisable sur la durée restent à mesurer.
 

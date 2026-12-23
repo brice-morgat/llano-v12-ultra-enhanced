@@ -37,7 +37,7 @@ internal sealed class ControllerForm : Form
 
     public ControllerForm()
     {
-        Text = "Llano V12 Ultra Enhanced";
+        Text = "Llano V12 Ultra Enhanced 0.1.1";
         Font = new("Segoe UI", 10);
         BackColor = Canvas;
         ForeColor = Color.White;
@@ -163,14 +163,21 @@ internal sealed class ControllerForm : Form
         }
 
         var target = matches[0];
-        report.Text = target.Description;
-        var state = await Task.Run(() =>
+        device = target;
+        try
         {
-            using var transport = new WindowsHid(target, writable: false);
-            return transport.Read();
-        });
-        if (state.Powered && !state.PhysicalControl) device = target;
-        report.AppendText(Environment.NewLine + StateLine(state));
+            var state = await Task.Run(() =>
+            {
+                using var transport = new WindowsHid(target);
+                return transport.Read();
+            });
+            string instruction = state.Powered ? "Prêt pour le test d’éclairage." : "Allume le Llano avant le test.";
+            report.Text = string.Join(Environment.NewLine, target.Description, StateLine(state), instruction);
+        }
+        catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception)
+        {
+            report.Text = string.Join(Environment.NewLine, target.Description, error.Message);
+        }
     }
 
     private async Task TestLight()
@@ -180,8 +187,9 @@ internal sealed class ControllerForm : Form
         report.Text = "Essai d’éclairage en cours. Observe la vitesse sur l’afficheur du Llano.";
         var readings = await Task.Run(() =>
         {
-            using var transport = new WindowsHid(target, writable: true);
+            using var transport = new WindowsHid(target);
             var baseline = transport.Read();
+            baseline.EnsurePowered();
             var test = new LightingSession(transport);
             double colorMs, brightnessMs;
             try
@@ -212,7 +220,7 @@ internal sealed class ControllerForm : Form
     private async Task Connect()
     {
         if (!running || !qualified || device is not { } target) return;
-        connection = await Task.Run(() => new WindowsHid(target, writable: true));
+        connection = await Task.Run(() => new WindowsHid(target));
         session = new(connection);
         sent = null;
         report.Text = "Effet actif sur le Llano. L’arrêt restaure l’éclairage initial si le contrôleur en a toujours la main.";

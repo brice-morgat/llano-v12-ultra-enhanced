@@ -16,10 +16,10 @@ internal sealed class WindowsHid : ICoolerTransport, IDisposable
     private const string Prefix = @"\\?\hid#vid_374a&pid_b101";
     private readonly SafeFileHandle handle;
 
-    internal WindowsHid(HidDevice target, bool writable)
+    internal WindowsHid(HidDevice target)
     {
         if (!target.Supported) throw new IOException("Révision ou descripteur HID non pris en charge.");
-        handle = Open(target.Path, writable ? 0xc0000000 : 0x80000000);
+        handle = Open(target.Path, 0xc0000000);
         if (handle.IsInvalid || Inspect(handle, target.Path) != target)
         {
             handle.Dispose();
@@ -67,14 +67,16 @@ internal sealed class WindowsHid : ICoolerTransport, IDisposable
 
     public CoolerState Read()
     {
+        Transfer(CoolerState.StatusQuery(), write: true, "demande d’état");
+        Thread.Sleep(15);
         var report = new byte[9];
-        Transfer(report, write: false);
+        Transfer(report, write: false, "lecture de l’état");
         return CoolerState.Parse(report);
     }
 
-    public void Write(byte[] report) => Transfer(report, write: true);
+    public void Write(byte[] report) => Transfer(report, write: true, "réglage de l’éclairage");
 
-    private void Transfer(byte[] report, bool write)
+    private void Transfer(byte[] report, bool write, string operation)
     {
         using var thread = OpenThread(1, false, GetCurrentThreadId());
         if (thread.IsInvalid) throw new IOException("Impossible de préparer le délai maximal USB.");
@@ -91,7 +93,7 @@ internal sealed class WindowsHid : ICoolerTransport, IDisposable
             // Complete the callback before this thread can start another transfer.
             timeout.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
-        if (!success) throw new Win32Exception(error, $"Le rapport HID n’a pas abouti (erreur Windows {error}).");
+        if (!success) throw new Win32Exception(error, $"Échec HID pendant l’opération « {operation} » (erreur Windows {error}).");
     }
 
     public void Dispose() => handle.Dispose();
