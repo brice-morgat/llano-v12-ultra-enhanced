@@ -23,8 +23,10 @@ internal sealed record LightProfile(
 
 internal sealed record Preferences(
     LightProfile[]? Profiles = null, int Profile = 0, bool AutoProfiles = false, bool AutoLight = false,
-    int FanMin = 20, int FanMax = 85, string AudioOutputId = "")
+    int FanQuiet = 1, int FanMax = 85, string AudioOutputId = "", int FanStartDegrees = 55, int FanFullDegrees = 85)
 {
+    internal FanCurve Curve => new(FanQuiet, FanMax, FanStartDegrees, FanFullDegrees);
+
     private static readonly string Path = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LlanoEnhanced", "settings.json");
 
@@ -45,17 +47,20 @@ internal sealed record Preferences(
 
     internal Preferences Normalized()
     {
-        LightProfile[] defaults = [new(), new(Effect.Hybrid, Maximum: 75), new(Effect.Bass, Maximum: 90)];
+        LightProfile[] defaults = [new(), new(Effect.Mixed, Maximum: 75), new(Effect.Bass, Maximum: 90)];
         if (Profiles is { } profiles)
             for (int i = 0; i < Math.Min(defaults.Length, profiles.Length); i++)
                 defaults[i] = profiles[i]?.Normalized() ?? defaults[i];
 
+        var curve = Curve.Normalized();
         return this with
         {
             Profiles = defaults,
             Profile = Math.Clamp(Profile, 0, defaults.Length - 1),
-            FanMin = Math.Clamp(FanMin, 10, 100),
-            FanMax = Math.Clamp(FanMax, Math.Clamp(FanMin, 10, 100), 100),
+            FanQuiet = curve.Quiet,
+            FanMax = curve.Maximum,
+            FanStartDegrees = curve.StartDegrees,
+            FanFullDegrees = curve.FullDegrees,
             AudioOutputId = AudioOutputId ?? "",
         };
     }

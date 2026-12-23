@@ -14,8 +14,9 @@ public sealed class MusicLight
     {
         double energy = mode switch
         {
-            Effect.Bass or Effect.Hybrid => audio.Bass,
+            Effect.Bass => audio.Bass,
             Effect.Vocal => audio.Vocal,
+            Effect.Mixed => Math.Sqrt(audio.Bass * audio.Bass + audio.Vocal * audio.Vocal),
             _ => Math.Max(audio.Treble, Math.Max(audio.Bass, audio.Vocal)),
         };
 
@@ -44,7 +45,7 @@ public sealed class MusicLight
         byte brightness = (byte)Math.Round(maximum * (floor + (1 - floor) * level));
         var color = mode switch
         {
-            Effect.Bass or Effect.Vocal => (PaletteColor)(((int)baseColor + accent) % 5),
+            Effect.Bass or Effect.Vocal or Effect.Mixed => (PaletteColor)(((int)baseColor + accent) % 5),
             Effect.Spectrum => Effects.SpectrumColor(audio, baseColor),
             _ => baseColor,
         };

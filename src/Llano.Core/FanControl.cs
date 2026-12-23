@@ -1,20 +1,25 @@
 namespace Llano.Core;
 
-public static class FanCurve
+public readonly record struct FanCurve(int Quiet, int Maximum, int StartDegrees, int FullDegrees)
 {
-    public static byte Target(double load, double? temperature, int minimum, int maximum)
-    {
-        double demand = Math.Clamp((load - 15) / 75, 0, 1);
-        if (temperature is double degrees)
-            demand = Math.Max(demand, Math.Clamp((degrees - 45) / 40, 0, 1));
+    public static FanCurve Default => new(1, 85, 55, 85);
 
-        return (byte)Math.Round(minimum + (maximum - minimum) * demand);
+    public FanCurve Normalized()
+    {
+        int quiet = Math.Clamp(Quiet, 1, 100);
+        int hot = Math.Clamp(FullDegrees, 45, 100);
+        return new(quiet, Math.Clamp(Maximum, quiet, 100), Math.Clamp(StartDegrees, 30, hot - 5), hot);
+    }
+
+    public byte Target(double temperature)
+    {
+        double demand = Math.Clamp((temperature - StartDegrees) / (FullDegrees - StartDegrees), 0, 1);
+        return (byte)Math.Round(Quiet + (Maximum - Quiet) * demand * demand);
     }
 
     public static byte Next(byte current, byte target)
     {
         if (target >= current) return target;
-        if (current - target <= 3) return current;
         return (byte)Math.Max(target, current - 5);
     }
 }

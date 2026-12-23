@@ -1,70 +1,117 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Management;
 using System.Runtime.InteropServices;
 
 namespace LlanoEnhanced;
 
+internal sealed record TemperatureReading(double Degrees, string Source)
+{
+    internal long MeasuredAt { get; } = Stopwatch.GetTimestamp();
+}
+
 internal sealed class Telemetry
 {
-    private (ulong Idle, ulong Total)? baseline;
-    private double? load;
-    private long lastCpu;
-    private long lastTemperature;
-    private Task<double?>? temperatureQuery;
-    private double? temperature;
-
-    internal double? ReadLoad()
+    private static readonly HashSet<string> SensorNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        if (lastCpu != 0 && Stopwatch.GetElapsedTime(lastCpu).TotalMilliseconds < 900) return load;
-        lastCpu = Stopwatch.GetTimestamp();
-        if (!GetSystemTimes(out ulong idle, out ulong kernel, out ulong user)) return load = null;
-        ulong total = kernel + user;
-        var previous = baseline;
-        baseline = (idle, total);
-        if (previous is not { } old || total <= old.Total || idle < old.Idle) return load = null;
-        return load = Math.Clamp(100 * (1 - (idle - old.Idle) / (double)(total - old.Total)), 0, 100);
-    }
+        "CPU Package", "Core (Tctl/Tdie)", "CPU (Tctl/Tdie)", "CPU (Tdie)", "CPU Die (average)", "GPU Core",
+    };
 
-    internal double? ReadTemperature()
+    private static readonly string? NvidiaSmi = new[]
     {
-        if (temperatureQuery is { IsCompletedSuccessfully: true } completed)
+        System.IO.Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe"),
+        System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe"),
+    }.FirstOrDefault(path => System.IO.Path.IsPathFullyQualified(path) && File.Exists(path));
+
+    private long lastTemperatureRequest;
+    private Task<TemperatureReading?>? pending;
+    private TemperatureReading? lastReading;
+
+    internal TemperatureReading? ReadTemperature()
+    {
+        if (pending is { IsCompletedSuccessfully: true } completed)
         {
-            temperature = completed.Result;
-            temperatureQuery = null;
+            if (completed.Result is { } reading) lastReading = reading;
+            pending = null;
+        }
+        if (pending is null && (lastTemperatureRequest == 0 ||
+            Stopwatch.GetElapsedTime(lastTemperatureRequest).TotalSeconds >= 3))
+        {
+            lastTemperatureRequest = Stopwatch.GetTimestamp();
+            pending = Task.Run(() => QueryMonitor("LibreHardwareMonitor") ??
+                QueryMonitor("OpenHardwareMonitor") ?? QueryNvidia());
         }
 
-        if (temperatureQuery is null &&
-            (lastTemperature == 0 || Stopwatch.GetElapsedTime(lastTemperature).TotalSeconds >= 4))
-        {
-            lastTemperature = Stopwatch.GetTimestamp();
-            temperatureQuery = Task.Run(QueryTemperature);
-        }
-        return Stopwatch.GetElapsedTime(lastTemperature).TotalSeconds < 10 ? temperature : null;
+        return lastReading is { } recent && Stopwatch.GetElapsedTime(recent.MeasuredAt).TotalSeconds < 10
+            ? recent : null;
     }
 
-    private static double? QueryTemperature()
+    internal async Task<TemperatureReading?> WaitForTemperature()
+    {
+        if (ReadTemperature() is { } current) return current;
+        if (pending is { } probe)
+        {
+            try { await probe.WaitAsync(TimeSpan.FromSeconds(4)); }
+            catch (TimeoutException) { return null; }
+        }
+        return ReadTemperature();
+    }
+
+    private static TemperatureReading? QueryMonitor(string provider)
     {
         try
         {
-            using var search = new ManagementObjectSearcher(new ManagementScope(@"root\LibreHardwareMonitor"),
-                new ObjectQuery("SELECT Value FROM Sensor WHERE SensorType = 'Temperature' AND " +
-                    "(Name = 'CPU Package' OR Name = 'Core (Tctl/Tdie)' OR Name = 'GPU Core')"),
-                new System.Management.EnumerationOptions { Timeout = TimeSpan.FromSeconds(2) });
+            using var search = new ManagementObjectSearcher(new ManagementScope(@"root" + provider),
+                new ObjectQuery("SELECT Name, Value FROM Sensor WHERE SensorType = 'Temperature'"),
+                new System.Management.EnumerationOptions { Timeout = TimeSpan.FromSeconds(1) });
             using var readings = search.Get();
-            double? hottest = null;
+            TemperatureReading? hottest = null;
             foreach (ManagementObject reading in readings)
             {
                 using (reading)
-                    if (reading["Value"] is float value && value is >= 0 and <= 125)
-                        hottest = Math.Max(hottest ?? value, value);
+                    if (reading["Name"] is string name && SensorNames.Contains(name) &&
+                        reading["Value"] is float value && Valid(value) && (hottest is null || value > hottest.Degrees))
+                        hottest = new TemperatureReading(value, name + " · " + provider);
             }
             return hottest;
         }
-        catch (Exception error) when (error is ManagementException or UnauthorizedAccessException or COMException)
+        catch (Exception error) when (error is ManagementException or UnauthorizedAccessException or COMException or InvalidOperationException)
         {
             return null;
         }
     }
+
+    private static TemperatureReading? QueryNvidia()
+    {
+        if (NvidiaSmi is null) return null;
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(NvidiaSmi, "--query-gpu=temperature.gpu --format=csv,noheader,nounits")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+            });
+            if (process is null) return null;
+            var output = process.StandardOutput.ReadToEndAsync();
+            if (!process.WaitForExit(1500))
+            {
+                if (!process.HasExited) process.Kill();
+                return null;
+            }
+            if (process.ExitCode != 0) return null;
+            double? hottest = null;
+            foreach (var line in output.GetAwaiter().GetResult().Split('\n'))
+                if (double.TryParse(line.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && Valid(value))
+                    hottest = Math.Max(hottest ?? value, value);
+            return hottest is double degrees ? new TemperatureReading(degrees, "GPU NVIDIA") : null;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            return null;
+        }
+    }
+
+    private static bool Valid(double temperature) => double.IsFinite(temperature) && temperature is >= 5 and <= 125;
 
     internal static string? ForegroundProgram()
     {
@@ -82,9 +129,6 @@ internal sealed class Telemetry
         }
     }
 
-    [DllImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetSystemTimes(out ulong idle, out ulong kernel, out ulong user);
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")]

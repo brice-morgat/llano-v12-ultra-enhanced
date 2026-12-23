@@ -1,7 +1,8 @@
 namespace Llano.Core;
 
 public enum PaletteColor : byte { Red, Blue, Green, Purple, Orange }
-public enum Effect { Ambient, Bass, Vocal, Hybrid, Spectrum, Solid, Breathing, Gradient, Chase, Off, Temperature }
+// Persisted profile values use these ordinals. Mixed replaces the former Hybrid slot.
+public enum Effect { Ambient, Bass, Vocal, Mixed, Spectrum, Solid, Breathing, Gradient, Chase, Off, Temperature }
 public readonly record struct Rgb(byte R, byte G, byte B);
 public readonly record struct AudioLevels(double Bass, double Vocal, double Treble = 0);
 

@@ -38,8 +38,11 @@ internal sealed partial class ControllerForm : Form
         autoProfiles.Checked = preferences.AutoProfiles;
         autoLight.Checked = preferences.AutoLight;
         startup.Checked = WindowsStartup.IsEnabled();
-        fanMin.Value = preferences.FanMin;
+        fanMin.Value = preferences.FanQuiet;
         fanMax.Value = preferences.FanMax;
+        fanStartDegrees.Value = preferences.FanStartDegrees;
+        fanFullDegrees.Value = preferences.FanFullDegrees;
+        fanCurveView.UpdateCurve(CurrentFanCurve, null);
         RefreshAudioOutputs();
         ShowProfile(activeProfile);
         WireEvents();
@@ -118,12 +121,24 @@ internal sealed partial class ControllerForm : Form
         fanMin.ValueChanged += (_, _) =>
         {
             if (fanMin.Value > fanMax.Value) fanMax.Value = fanMin.Value;
-            QueueSave();
+            FanCurveEdited();
         };
         fanMax.ValueChanged += (_, _) =>
         {
             if (fanMax.Value < fanMin.Value) fanMin.Value = fanMax.Value;
-            QueueSave();
+            FanCurveEdited();
+        };
+        fanStartDegrees.ValueChanged += (_, _) =>
+        {
+            if (fanStartDegrees.Value + 5 > fanFullDegrees.Value)
+                fanFullDegrees.Value = fanStartDegrees.Value + 5;
+            FanCurveEdited();
+        };
+        fanFullDegrees.ValueChanged += (_, _) =>
+        {
+            if (fanFullDegrees.Value - 5 < fanStartDegrees.Value)
+                fanStartDegrees.Value = fanFullDegrees.Value - 5;
+            FanCurveEdited();
         };
         startup.CheckedChanged += (_, _) =>
         {
@@ -169,11 +184,12 @@ internal sealed partial class ControllerForm : Form
             (lastFanPoll == 0 || Stopwatch.GetElapsedTime(lastFanPoll).TotalSeconds >= 1))
         {
             lastFanPoll = Stopwatch.GetTimestamp();
-            ShowTelemetry();
+            var temperature = telemetry.ReadTemperature();
+            ShowTelemetry(temperature);
             if (fan is not null)
             {
                 fanTransfer = true;
-                try { await UpdateFan(); }
+                try { await UpdateFan(temperature); }
                 catch (Exception error)
                 {
                     string cleanup = await TryStop(StopFan);
@@ -314,8 +330,7 @@ internal sealed partial class ControllerForm : Form
         return Task.CompletedTask;
     }
 
-    private static bool UsesAudio(Effect mode) => mode is Effect.Bass or Effect.Vocal or Effect.Hybrid or Effect.Spectrum;
-    private static bool UsesScreen(Effect mode) => mode is Effect.Ambient or Effect.Hybrid;
+    private static bool UsesAudio(Effect mode) => mode is Effect.Bass or Effect.Vocal or Effect.Mixed or Effect.Spectrum;
 
     private void PrepareInputs(Effect mode, PaletteColor color)
     {
@@ -337,7 +352,7 @@ internal sealed partial class ControllerForm : Form
             captureOutputId = audioOutputId;
             captureOutputRevision = audioOutputRevision;
         }
-        if (!UsesScreen(mode))
+        if (mode != Effect.Ambient)
         {
             screen?.Dispose();
             screen = null;
@@ -377,7 +392,7 @@ internal sealed partial class ControllerForm : Form
         bool haveSource = true;
         if (settings.Mode == Effect.Temperature)
         {
-            double? temperature = telemetry.ReadTemperature();
+            double? temperature = telemetry.ReadTemperature()?.Degrees;
             dark = !temperature.HasValue;
             haveSource = temperature.HasValue;
             if (temperature is double degrees) lastColor = Effects.TemperatureColor(degrees);
@@ -438,12 +453,17 @@ internal sealed partial class ControllerForm : Form
     private async Task StartFan()
     {
         if (fan is not null) return;
+        fanStatus.Text = "Recherche d’un capteur de température…";
+        var temperature = await telemetry.WaitForTemperature();
+        ShowTelemetry(temperature);
+        if (temperature is null)
+            throw new IOException("Aucune température disponible. Ouvre LibreHardwareMonitor pour publier un capteur CPU ou GPU.");
         var transport = await OpenConnection();
         var active = new FanSession(transport);
         fan = active;
         try
         {
-            byte target = FanTarget();
+            byte target = CurrentFanCurve.Target(temperature.Degrees);
             if (!await Task.Run(() => active.Start(target))) throw new IOException("Le Llano a conservé le contrôle du ventilateur.");
             fanStatus.Text = $"Ventilation automatique active · consigne initiale {target} %.";
             lastFanPoll = Stopwatch.GetTimestamp();
@@ -455,10 +475,12 @@ internal sealed partial class ControllerForm : Form
         }
     }
 
-    private async Task UpdateFan()
+    private async Task UpdateFan(TemperatureReading? temperature)
     {
         if (fan is not { } active) return;
-        byte desired = FanTarget();
+        if (temperature is null)
+            throw new IOException("Température indisponible. Ventilation automatique arrêtée.");
+        byte desired = CurrentFanCurve.Target(temperature.Degrees);
         if (!await Task.Run(() => active.Update(desired)))
         {
             fan = null;
@@ -467,11 +489,17 @@ internal sealed partial class ControllerForm : Form
             RefreshControls();
             return;
         }
-        fanStatus.Text = $"Ventilation automatique · cible {desired} %.";
+        fanStatus.Text = $"Ventilation automatique · cible {desired} % à {temperature.Degrees:F0} °C.";
     }
 
-    private byte FanTarget() => FanCurve.Target(telemetry.ReadLoad() ?? 55,
-        telemetry.ReadTemperature(), (int)fanMin.Value, (int)fanMax.Value);
+    private FanCurve CurrentFanCurve => new FanCurve(fanMin.Value, fanMax.Value,
+        fanStartDegrees.Value, fanFullDegrees.Value).Normalized();
+
+    private void FanCurveEdited()
+    {
+        ShowTelemetry(telemetry.ReadTemperature());
+        QueueSave();
+    }
 
     private async Task StopFan()
     {
@@ -494,12 +522,11 @@ internal sealed partial class ControllerForm : Form
         }
     }
 
-    private void ShowTelemetry()
+    private void ShowTelemetry(TemperatureReading? temperature)
     {
-        var load = telemetry.ReadLoad();
-        var temperature = telemetry.ReadTemperature();
-        fanSensors.Text = (load is double cpu ? $"Charge CPU {cpu:F0} %" : "Mesure de charge CPU…") +
-            (temperature is double degrees ? $"   ·   Température {degrees:F0} °C" : "   ·   Température indisponible");
+        fanSensors.Text = temperature is { } reading ? $"{reading.Degrees:F0} °C   ·   {reading.Source}" :
+            "Température indisponible. Capteur CPU ou GPU requis.";
+        fanCurveView.UpdateCurve(CurrentFanCurve, temperature?.Degrees);
     }
 
     private void UpdateProfileForForeground()
@@ -539,8 +566,7 @@ internal sealed partial class ControllerForm : Form
         string application = program.Text.Trim();
         if (application.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) application = application[..^4];
         profiles[activeProfile] = new((Effect)effect.SelectedIndex, (PaletteColor)palette.SelectedIndex,
-            (int)maximum.Value, (int)sensitivity.Value, (int)minimum.Value, (int)threshold.Value,
-            (int)release.Value, (int)speed.Value, application);
+            maximum.Value, sensitivity.Value, minimum.Value, threshold.Value, release.Value, speed.Value, application);
         RefreshControls();
         QueueSave();
     }
@@ -577,7 +603,7 @@ internal sealed partial class ControllerForm : Form
         try
         {
             new Preferences(profiles, preferredProfile, autoProfiles.Checked, autoLight.Checked,
-                (int)fanMin.Value, (int)fanMax.Value, audioOutputId).Save();
+                fanMin.Value, fanMax.Value, audioOutputId, fanStartDegrees.Value, fanFullDegrees.Value).Save();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -599,6 +625,7 @@ internal sealed partial class ControllerForm : Form
             MessageBox.Show(this, (fanError + lightError).Trim(), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         tray.Dispose();
         trayMenu.Dispose();
+        hints.Dispose();
         timer.Dispose();
         saveTimer.Dispose();
         allowClose = true;

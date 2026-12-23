@@ -14,27 +14,29 @@ Application Windows x64 pour synchroniser l’éclairage du llano V12 Ultra avec
 | Ambient Light | Utilise la couleur dominante de l’écran principal. Une image presque noire éteint les LED. |
 | Music Light · Basses | Fait pulser la luminosité et change de couleur sur les accents de la bande 35–160 Hz. |
 | Music Light · Voix | Fait pulser la luminosité et change de couleur sur les accents de la bande 300–3 200 Hz, qui inclut aussi certains instruments. |
-| Hybride | Combine la couleur de l’écran et les variations d’intensité des basses. |
+| Music Light · Mixte | Combine les basses et la bande de la voix pour moduler la luminosité et changer de couleur sur les accents. |
 | Spectre audio | Change de couleur selon la bande audio dominante. |
 | Couleur fixe, respiration, dégradé et poursuite | Utilisent les modes intégrés du refroidisseur. |
 | Éteint | Coupe l’éclairage pendant que l’effet est actif. |
 | Température | Colore le Llano selon le capteur CPU ou GPU le plus chaud publié par LibreHardwareMonitor. |
 
-Le son provient de la sortie Windows via WASAPI. Choisis la sortie utilisée par le lecteur audio dans **Réglages** si elle diffère de la sortie Windows par défaut. L’application conserve les pics courts entre les mises à jour USB et ajuste le contraste à partir du niveau récent du son. Les modes audio permettent de régler la sensibilité, le seuil, le niveau de repos, le plafond et la vitesse de retour au repos. L’application utilise les cinq couleurs disponibles sur le périphérique. Les animations intégrées utilisent la vitesse du périphérique.
+Le son provient de la sortie Windows via WASAPI. Choisis la sortie utilisée par le lecteur audio dans **Réglages** si elle diffère de la sortie Windows par défaut. L’application conserve les pics courts entre les mises à jour USB et ajuste le contraste à partir du niveau récent du son. Les curseurs affichent leur valeur et une infobulle décrit l’effet d’une hausse ou d’une baisse. L’application utilise les cinq couleurs disponibles sur le périphérique.
 
 ### Profils et démarrage Windows
 
-Les trois profils **Bureau**, **Jeux** et **Musique** mémorisent leurs réglages. Pour une sélection automatique, associe un nom d’exécutable à un profil dans **Réglages** et active l’option liée à l’application au premier plan. Le profil choisi manuellement est utilisé pour les autres applications. La configuration se trouve dans `%LOCALAPPDATA%\LlanoEnhanced\settings.json`.
+Les trois profils **Bureau**, **Jeux** et **Musique** mémorisent leurs réglages. Ceux qui utilisaient **Hybride** passent en **Music Light · Mixte**. Pour une sélection automatique, associe un nom d’exécutable à un profil dans **Réglages** et active l’option liée à l’application au premier plan. Le profil choisi manuellement est utilisé pour les autres applications. La configuration se trouve dans `%LOCALAPPDATA%\LlanoEnhanced\settings.json`.
 
 Le lancement à la connexion Windows est facultatif. Active aussi **Appliquer l’éclairage au lancement de l’application** pour retrouver ton effet si le Llano est disponible. La ventilation automatique s’active depuis son propre bouton.
 
 ### Ventilation et température
 
-La courbe utilise la charge CPU Windows et, si LibreHardwareMonitor publie ses capteurs via WMI, la température CPU/GPU. La consigne augmente avec la charge puis baisse progressivement. La ventilation se règle en pourcentage. Les RPM se lisent sur l’afficheur du refroidisseur. Le mode Température attend une lecture valide avant d’appliquer sa couleur.
+La courbe suit la température mesurée. Par défaut, la consigne est de **1 % jusqu’à 55 °C**, puis elle monte progressivement et atteint sa valeur maximale à **85 °C**. Les deux températures et les deux consignes se règlent avec les curseurs. L’ancien minimum de ventilation est remplacé par le nouveau réglage de repos à 1 %. Les RPM se lisent sur l’afficheur du refroidisseur.
+
+La source utilisée est indiquée au-dessus de la courbe. Llano Enhanced lit le capteur CPU ou GPU le plus chaud publié par LibreHardwareMonitor ou OpenHardwareMonitor. Si aucun de ces capteurs n’est disponible, il peut utiliser la température du GPU publiée par l’outil du pilote NVIDIA déjà installé. Sans mesure récente, la ventilation automatique s’arrête et tente de restaurer la consigne précédente. Si aucune source n’est détectée, lance LibreHardwareMonitor ou règle la ventilation avec la molette.
 
 L’application identifie le périphérique `374A:B101` avec la révision `1601`, l’usage `FF00/0001` et les tailles de rapports attendues. Chaque commande conserve les réglages de l’autre fonction et vérifie les valeurs relues. La restauration automatique dépend d’une connexion USB encore disponible et de la valeur présente sur le périphérique au moment de l’arrêt.
 
-Le changement de couleur, de luminosité et la restauration en mode molette ont été confirmés physiquement en 0.1.1. La ventilation automatique de la 1.0 a été vérifiée sur des rapports simulés et les captures de référence. Elle reste à valider sur le refroidisseur.
+Le changement de couleur, de luminosité et la restauration en mode molette ont été confirmés physiquement en 0.1.1. La courbe thermique de la 1.1 et le mode Mixte ont été vérifiés avec des valeurs simulées. La lecture des capteurs et le nouveau comportement de la ventilation restent à confirmer sur le PC équipé du refroidisseur.
 
 ## Compilation
 

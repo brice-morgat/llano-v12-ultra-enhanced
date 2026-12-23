@@ -85,6 +85,14 @@ foreach (Effect mode in new[] { Effect.Bass, Effect.Vocal })
     var second = reactive.Update(mode, beat, PaletteColor.Blue, 220, 5, 8, 3, 80, 0.25);
     Check(second.Color != first.Color && second.Brightness >= 190, $"Deuxième accent visible · {mode}");
 }
+Check((Effect)3 == Effect.Mixed && (Effect)4 == Effect.Spectrum, "Migration des profils enregistrés");
+byte MixedBrightness(AudioLevels sound) =>
+    new MusicLight().Update(Effect.Mixed, sound, PaletteColor.Blue, 220, 5, 8, 3, 80, 0.25).Brightness;
+byte mixedBass = MixedBrightness(new(0.01, 0));
+byte mixedVoice = MixedBrightness(new(0, 0.01));
+Check(mixedBass > 70 && mixedVoice > 70, "Mixte réagit aux basses et à la voix indépendamment");
+Check(MixedBrightness(new(0.01, 0.01)) > Math.Max(mixedBass, mixedVoice), "Mixte combine les deux bandes");
+Check(MixedBrightness(new(0, 0, 1)) == 11, "Mixte ignore les aigus isolés");
 var audioWindow = new AudioBands(48000, 1);
 Span<float> frame = stackalloc float[1];
 for (int i = 0; i < 12000; i++)
@@ -100,9 +108,17 @@ var takeover = CoolerState.Parse(Convert.FromHexString("00880100000000FF77"));
 Check(takeover.EncodeFan(40, takeControl: true).SequenceEqual(Convert.FromHexString("00012800000000FFD7")),
     "Prise en main explicite issue de la capture");
 Throws(() => takeover.EncodeFan(40, takeControl: false), "Aucune reprise automatique de la molette");
-Check(FanCurve.Target(5, null, 20, 85) == 20 && FanCurve.Target(96, null, 20, 85) == 85, "Courbe de charge bornée");
-Check(FanCurve.Target(10, 87, 20, 85) == 85, "Montée en ventilation déclenchée par la température");
+var curve = FanCurve.Default;
+Check(curve.Target(35) == 1 && curve.Target(55) == 1, "Consigne basse jusqu’au premier seuil");
+Check(curve.Target(60) == 3 && curve.Target(70) == 22 && curve.Target(85) == 85 &&
+    curve.Target(95) == 85, "Montée progressive sur la température seule");
+var customCurve = new FanCurve(3, 70, 60, 90);
+Check(customCurve.Target(50) == 3 && customCurve.Target(90) == 70,
+    "Plancher, plafond et seuils réglables");
+Check(new FanCurve(-10, -5, 80, 45).Normalized() == new FanCurve(1, 1, 40, 45),
+    "Normalisation des réglages et séparation minimale des seuils");
 Check(FanCurve.Next(70, 30) == 65 && FanCurve.Next(30, 70) == 70, "Ralentissement progressif");
+Check(FanCurve.Next(4, 1) == 1, "Retour exact à la vitesse de repos");
 
 var fanDevice = new FanCooler(takeover);
 var fan = new FanSession(fanDevice);
